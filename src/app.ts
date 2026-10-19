@@ -61,6 +61,9 @@ import treasuryRouter from "./routes/treasury";
 import marketStreamRouter from "./routes/marketStream";
 import anchorSpreadRouter from "./routes/anchorSpread.js";
 import timelockRouter from "./routes/timelock.js";
+import vaultsRouter from "./routes/vaults.js";
+import portfolioRouter from "./routes/portfolio.js";
+import auditReconciliationRouter from "./routes/auditReconciliation.js";
 
 dotenv.config();
 
@@ -241,6 +244,20 @@ app.use("/metrics", metricsRouter);
 
 // Issue #1091 – High-Frequency Market Stream Aggregator
 app.use("/api/v1/market-stream", marketStreamRouter);
+
+// Issue #1239 – Dynamic Vault Liquidation Incentive Curve Calculator API
+app.use("/api/v1/vaults", vaultsRouter);
+
+// Issue #1195 – User Multi-Address Account Grouping & Portfolio Indexer
+app.use("/api/v1/portfolio", portfolioRouter);
+
+// Issue #1245 – User Balance Snapshot Reconciliation Engine for Audit Reports
+app.use(
+  "/api/v1/admin/audit/balance-reconciliation",
+  adminMiddleware,
+  adminRateLimitMiddleware,
+  auditReconciliationRouter,
+);
 
 app.get("/", (req, res) => {
   res.json({

@@ -209,5 +209,218 @@ router.post("/audit-report/export", async (_req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /api/v1/admin/timelocks/calendar:
+ *   get:
+ *     tags:
+ *       - Admin
+ *       - Timelocks
+ *       - Governance
+ *     summary: Get execution availability calendar for active timelocked proposals (Issue #1218)
+ *     description: >
+ *       Returns valid execution windows for timelocked governance proposals
+ *       while accounting for and blocking predefined protocol maintenance blackout periods.
+ *     parameters:
+ *       - in: query
+ *         name: proposalId
+ *         schema:
+ *           type: string
+ *         description: Optional specific proposal ID to query
+ *     responses:
+ *       '200':
+ *         description: Execution calendar retrieved successfully
+ *       '500':
+ *         description: Internal server error
+ */
+router.get("/calendar", async (req, res) => {
+  try {
+    const { governanceProposalExecutionScheduler } = await import(
+      "../services/governanceProposalExecutionScheduler.js"
+    );
+    const proposalId = (req.query.proposalId as string) || "1";
+    const calendar = await governanceProposalExecutionScheduler.getProposalExecutionCalendar(proposalId);
+    res.json({ success: true, calendar });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/admin/timelocks/{id}/calendar:
+ *   get:
+ *     tags:
+ *       - Admin
+ *       - Timelocks
+ *       - Governance
+ *     summary: Get execution calendar for a specific proposal ID (Issue #1218)
+ *     responses:
+ *       '200':
+ *         description: Proposal execution calendar retrieved successfully
+ *       '500':
+ *         description: Internal server error
+ */
+router.get("/:id/calendar", async (req, res) => {
+  try {
+    const { governanceProposalExecutionScheduler } = await import(
+      "../services/governanceProposalExecutionScheduler.js"
+    );
+    const calendar = await governanceProposalExecutionScheduler.getProposalExecutionCalendar(req.params.id);
+    res.json({ success: true, calendar });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/admin/timelocks/{id}/schedule:
+ *   post:
+ *     tags:
+ *       - Admin
+ *       - Timelocks
+ *       - Governance
+ *     summary: Schedule proposal execution timestamp avoiding maintenance windows (Issue #1218)
+ *     description: >
+ *       Schedules a proposal execution timestamp, persisting the task into Redis.
+ *       Strictly blocks scheduling attempts that fall within protocol maintenance blackout periods.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - scheduledTime
+ *             properties:
+ *               scheduledTime:
+ *                 type: string
+ *                 format: date-time
+ *               scheduledBy:
+ *                 type: string
+ *               payload:
+ *                 type: object
+ *     responses:
+ *       '200':
+ *         description: Execution scheduled successfully
+ *       '400':
+ *         description: Invalid timestamp or scheduled during maintenance blackout
+ *       '500':
+ *         description: Internal server error
+ */
+router.post("/:id/schedule", async (req, res) => {
+  try {
+    const { governanceProposalExecutionScheduler, MaintenanceBlackoutConflictError } = await import(
+      "../services/governanceProposalExecutionScheduler.js"
+    );
+    const { scheduledTime, scheduledBy, payload } = req.body;
+    if (!scheduledTime) {
+      return res.status(400).json({
+        success: false,
+        error: "scheduledTime (ISO-8601 timestamp) is required",
+      });
+    }
+
+    const targetDate = new Date(scheduledTime);
+    if (isNaN(targetDate.getTime())) {
+      return res.status(400).json({
+        success: false,
+        error: "scheduledTime is not a valid date",
+      });
+    }
+
+    try {
+      const task = await governanceProposalExecutionScheduler.scheduleProposalExecution(
+        req.params.id,
+        targetDate,
+        { scheduledBy, payload },
+      );
+      return res.json({ success: true, task });
+    } catch (schedErr: any) {
+      if (schedErr instanceof MaintenanceBlackoutConflictError) {
+        return res.status(400).json({
+          success: false,
+          error: schedErr.message,
+          conflictType: "MAINTENANCE_BLACKOUT",
+          conflictingWindow: schedErr.conflictingWindow,
+        });
+      }
+      return res.status(400).json({ success: false, error: schedErr.message });
+    }
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/admin/timelocks/maintenance-windows:
+ *   get:
+ *     tags:
+ *       - Admin
+ *       - Timelocks
+ *     summary: List all configured protocol maintenance blackout periods
+ *   post:
+ *     tags:
+ *       - Admin
+ *       - Timelocks
+ *     summary: Register a new maintenance blackout period
+ */
+router.get("/maintenance-windows", async (_req, res) => {
+  try {
+    const { governanceProposalExecutionScheduler } = await import(
+      "../services/governanceProposalExecutionScheduler.js"
+    );
+    res.json({
+      success: true,
+      maintenanceWindows: governanceProposalExecutionScheduler.getMaintenanceWindows(),
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post("/maintenance-windows", async (req, res) => {
+  try {
+    const { governanceProposalExecutionScheduler } = await import(
+      "../services/governanceProposalExecutionScheduler.js"
+    );
+    const { id, name, startTime, endTime, isRecurring, recurringDayOfWeek, startUtcHour, endUtcHour, reason } = req.body;
+    if (!id || !name || !startTime || !endTime) {
+      return res.status(400).json({
+        success: false,
+        error: "id, name, startTime, and endTime are required",
+      });
+    }
+
+    governanceProposalExecutionScheduler.registerMaintenanceWindow({
+      id,
+      name,
+      startTime: new Date(startTime),
+      endTime: new Date(endTime),
+      isRecurring: Boolean(isRecurring),
+      recurringDayOfWeek,
+      startUtcHour,
+      endUtcHour,
+      reason,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: `Maintenance blackout window "${name}" registered successfully`,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 export default router;
+
 
