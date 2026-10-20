@@ -1098,3 +1098,64 @@ model AnchorSpreadMetric {
   @@index([isAnomaly, timestamp(sort: Desc)])
 }
 
+// Issue #1195 – User Multi-Address Account Grouping & Portfolio Indexer
+// Models relationships between a user and multiple linked Stellar public keys
+model UserAccountGroup {
+  id          String                   @id @default(uuid())
+  userId      String?                  @db.VarChar(128)
+  name        String                   @db.VarChar(100)
+  description String?                  @db.VarChar(255)
+  createdAt   DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime                 @updatedAt @db.Timestamptz(3)
+  members     UserAccountGroupMember[]
+
+  @@index([userId])
+}
+
+model UserAccountGroupMember {
+  id        String           @id @default(uuid())
+  groupId   String
+  group     UserAccountGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  address   String           @db.VarChar(56) // Stellar Public Key (G...)
+  label     String?          @db.VarChar(100)
+  linkedAt  DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@unique([groupId, address])
+  @@index([address])
+}
+
+// Issue #1218 – Timelock Proposal Execution Scheduler
+// Persists scheduled proposal execution tasks queued outside blackout periods
+model ScheduledProposalExecution {
+  id              String   @id @default(uuid())
+  taskId          String   @unique @db.VarChar(128)
+  proposalId      String   @db.VarChar(100)
+  contractId      String   @db.VarChar(100)
+  scheduledTime   DateTime @db.Timestamptz(3)
+  scheduledBy     String?  @db.VarChar(100)
+  status          String   @default("SCHEDULED") @db.VarChar(30)
+  payloadJson     String?  @db.Text
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([proposalId, status])
+  @@index([scheduledTime])
+}
+
+// Issue #1245 – Balance Snapshot Reconciliation Discrepancy Audits
+// Records non-zero balance discrepancies between historical event reconstructions and RPC ledger state
+model BalanceDiscrepancyAudit {
+  id              String   @id @default(uuid())
+  address         String   @db.VarChar(56)
+  asset           String   @db.VarChar(32)
+  expectedBalance Decimal  @db.Decimal(38, 7)
+  currentBalance  Decimal  @db.Decimal(38, 7)
+  discrepancyDelta Decimal @db.Decimal(38, 7)
+  eventCount      Int      @default(0)
+  status          String   @default("UNRESOLVED") @db.VarChar(30)
+  reconciledAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([address, asset])
+  @@index([status, reconciledAt])
+}
+
+
